@@ -1,0 +1,174 @@
+"""One-time historical backfill of public Taiwan market data.
+
+Raw responses are stored unchanged (gzip JSON bundles, one per source per month)
+so parsing can be improved later without downloading again.
+Usage: python3 backfill.py SOURCE --hours 5
+"""
+import argparse, gzip, json, os, sys, time, urllib.request, urllib.error
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent / "data" / "raw"
+UA = {"User-Agent": "Mozilla/5.0 (compatible; personal-research-backfill)"}
+START = date(2004, 2, 11)
+TODAY = date.today()
+
+TWSE = "https://www.twse.com.tw/rwd/zh/"
+TPEX = "https://www.tpex.org.tw/www/zh-tw/"
+# name: (url template, first date, last date or None, pause seconds)
+DAILY = {
+    "twse_price":  (TWSE + "afterTrading/MI_INDEX?date={d}&type=ALLBUT0999&response=json", START, None),
+    "twse_t86":    (TWSE + "fund/T86?date={d}&selectType=ALLBUT0999&response=json", date(2012, 5, 2), None),
+    "twse_twt38u": (TWSE + "fund/TWT38U?date={d}&response=json", START, date(2012, 5, 1)),
+    "twse_twt43u": (TWSE + "fund/TWT43U?date={d}&response=json", START, date(2012, 5, 1)),
+    "twse_twt44u": (TWSE + "fund/TWT44U?date={d}&response=json", START, date(2012, 5, 1)),
+    "twse_bfi82u": (TWSE + "fund/BFI82U?dayDate={d}&type=day&response=json", START, None),
+    "twse_margin": (TWSE + "marginTrading/MI_MARGN?date={d}&selectType=ALL&response=json", START, None),
+    "twse_sbl":    (TWSE + "marginTrading/TWT93U?date={d}&response=json", START, None),
+    "twse_val":    (TWSE + "afterTrading/BWIBBU_d?date={d}&selectType=ALL&response=json", START, None),
+    "tpex_price":  (TPEX + "afterTrading/dailyQuotes?date={D}&response=json", date(2007, 7, 2), None),
+    "tpex_insti":  (TPEX + "insti/dailyTrade?type=Daily&sect=AL&date={D}&response=json", START, None),
+    "tpex_margin": (TPEX + "margin/balance?date={D}&response=json", START, None),
+    "tpex_sbl":    (TPEX + "margin/sbl?date={D}&response=json", date(2010, 1, 4), None),
+}
+YEARLY = {
+    "twse_exright": TWSE + "exRight/TWT49U?startDate={y}0101&endDate={y}1231&response=json",
+    "tpex_exright": TPEX + "bulletin/exDailyQ?startDate={y}/01/01&endDate={y}/12/31&response=json",
+}
+YAHOO = {  # one request each, full daily history
+    "TAIEX": "^TWII", "OTC": "^TWOII", "SP500": "^GSPC", "NASDAQ": "^IXIC", "SOX": "^SOX",
+    "VIX": "^VIX", "US10Y": "^TNX", "US3M": "^IRX", "USDTWD": "TWD=X", "DXY": "DX-Y.NYB",
+    "BTC": "BTC-USD", "GOLD": "GC=F", "OIL": "CL=F", "TSM_ADR": "TSM", "NIKKEI": "^N225", "KOSPI": "^KS11",
+}
+
+def fetch(url, tries=6):
+    wait = 20
+    for i in range(tries):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+                body = r.read().decode("utf-8", "replace")
+            if body.lstrip().startswith("<"):
+                raise ValueError("html response (possibly rate limited)")
+            return body
+        except Exception as e:
+            print(f"  retry {i+1}/{tries} after {wait}s: {e}", flush=True)
+            time.sleep(wait)
+            wait = min(wait * 2, 600)
+    return None
+
+def bundle_path(source, day):
+    return ROOT / source / f"{day:%Y}" / f"{day:%Y-%m}.json.gz"
+
+def load(path):
+    return json.loads(gzip.decompress(path.read_bytes())) if path.exists() else {}
+
+def save(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(gzip.compress(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()))
+    tmp.replace(path)
+
+def trading_days(deadline):
+    """Trading days from TWSE monthly market summary (FMTQIK), cached in data/raw/calendar."""
+    path = ROOT / "calendar" / "fmtqik.json.gz"
+    cache = load(path)
+    m = date(START.year, START.month, 1)
+    while m <= TODAY and time.time() < deadline:
+        key = f"{m:%Y-%m}"
+        current = (m.year, m.month) == (TODAY.year, TODAY.month)
+        if key not in cache or current:
+            body = fetch(TWSE + f"afterTrading/FMTQIK?date={m:%Y%m}01&response=json")
+            if body:
+                cache[key] = body
+                save(path, cache)
+            time.sleep(3)
+        m = (m.replace(day=28) + timedelta(days=4)).replace(day=1)
+    days = []
+    for body in cache.values():
+        try:
+            for row in json.loads(body).get("data") or []:
+                y, mo, d = row[0].strip().split("/")
+                days.append(date(int(y) + 1911, int(mo), int(d)))
+        except Exception:
+            pass
+    return sorted(set(x for x in days if x >= START))
+
+def run_daily(source, deadline, pause):
+    tpl, first, last = DAILY[source]
+    days = [d for d in trading_days(deadline) if d >= first and (last is None or d <= last) and d < TODAY]
+    print(f"{source}: {len(days)} trading days in range", flush=True)
+    done = fetched = failed = 0
+    current_path, bundle = None, None
+    for day in days:
+        if time.time() > deadline:
+            print("time budget reached; will resume next run", flush=True)
+            break
+        path = bundle_path(source, day)
+        if path != current_path:
+            if bundle is not None and current_path is not None:
+                save(current_path, bundle)
+            current_path, bundle = path, load(path)
+        key = day.isoformat()
+        if key in bundle:
+            done += 1
+            continue
+        body = fetch(tpl.format(d=f"{day:%Y%m%d}", D=f"{day:%Y/%m/%d}"))
+        if body is None:
+            failed += 1
+        else:
+            bundle[key] = body
+            fetched += 1
+            if fetched % 20 == 0:
+                save(path, bundle)
+                print(f"  {key} fetched={fetched}", flush=True)
+        time.sleep(pause)
+    if bundle is not None and current_path is not None:
+        save(current_path, bundle)
+    remaining = len(days) - done - fetched
+    print(f"{source}: already={done} fetched={fetched} failed={failed} remaining={remaining}", flush=True)
+    return remaining
+
+def run_yearly(source, deadline, pause):
+    path = ROOT / source / "yearly.json.gz"
+    data = load(path)
+    for y in range(START.year, TODAY.year + 1):
+        if time.time() > deadline:
+            return 1
+        if str(y) in data and y != TODAY.year:
+            continue
+        body = fetch(YEARLY[source].format(y=y))
+        if body:
+            data[str(y)] = body
+            save(path, data)
+        time.sleep(pause)
+    return 0
+
+def run_yahoo(deadline):
+    path = ROOT / "intl" / "yahoo.json.gz"
+    data = load(path)
+    for name, sym in YAHOO.items():
+        url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.request.quote(sym)
+               + "?period1=946684800&period2=" + str(int(time.time())) + "&interval=1d&events=div%2Csplit")
+        body = fetch(url)
+        if body:
+            data[name] = body
+        time.sleep(2)
+    save(path, data)
+    return 0
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("source")
+    ap.add_argument("--hours", type=float, default=5.0)
+    ap.add_argument("--pause", type=float, default=3.0)
+    a = ap.parse_args()
+    deadline = time.time() + a.hours * 3600
+    if a.source in DAILY:
+        left = run_daily(a.source, deadline, a.pause)
+    elif a.source in YEARLY:
+        left = run_yearly(a.source, deadline, a.pause)
+    elif a.source == "yahoo":
+        left = run_yahoo(deadline)
+    else:
+        sys.exit("unknown source")
+    Path("remaining.txt").write_text(str(left))
