@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: write
+  actions: write  # lets the finish job disable this workflow once every source is complete
 jobs:
   calendar:
     runs-on: ubuntu-latest
@@ -38,9 +39,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: git pull -q
-      - run: python3 backfill/backfill.py ${{ matrix.source }} --hours 5.2
+      - id: check
+        run: |
+          if [ -f "data/raw/${{ matrix.source == 'yahoo' && 'intl' || matrix.source }}/DONE" ]; then
+            echo "already complete, skipping"; echo "done=1" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.done != '1'
+        run: python3 backfill/backfill.py ${{ matrix.source }} --hours 5.2
       - name: commit
-        if: always()
+        if: always() && steps.check.outputs.done != '1'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -49,3 +56,25 @@ jobs:
           git commit -m "backfill ${{ matrix.source }} [skip ci]"
           git stash -u -q || true
           for i in 1 2 3 4 5 6 7 8; do git pull --rebase -q && git push -q && break; sleep $((RANDOM % 40 + 5)); done
+  finish:
+    needs: fetch
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git pull -q
+      - name: disable workflow when every source is complete
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          missing=0
+          for s in twse_price twse_t86 twse_twt38u twse_twt43u twse_twt44u twse_bfi82u twse_margin twse_sbl twse_val \
+                   tpex_price tpex_insti tpex_margin tpex_sbl twse_exright tpex_exright intl; do
+            [ -f "data/raw/$s/DONE" ] || { echo "not done: $s"; missing=$((missing+1)); }
+          done
+          if [ "$missing" -eq 0 ]; then
+            echo "All sources complete; disabling the one-time backfill schedule."
+            gh workflow disable backfill.yml -R "$GITHUB_REPOSITORY"
+          else
+            echo "$missing source(s) still in progress; next scheduled run continues."
+          fi

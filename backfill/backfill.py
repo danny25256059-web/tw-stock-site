@@ -159,17 +159,30 @@ def run_yearly(source, deadline, pause):
     return 0
 
 def run_yahoo(deadline):
+    """Save after every symbol and respect the time budget, so a blocked or slow
+    Yahoo never loses what was already fetched. Returns symbols still missing."""
     path = ROOT / "intl" / "yahoo.json.gz"
     data = load(path)
     for name, sym in YAHOO.items():
+        if time.time() > deadline:
+            print("time budget reached; will resume next run", flush=True)
+            break
+        if name in data:
+            continue
         url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.request.quote(sym)
                + "?period1=946684800&period2=" + str(int(time.time())) + "&interval=1d&events=div%2Csplit")
-        body = fetch(url)
+        body = fetch(url, tries=3)  # Yahoo often blocks CI runners: give up quickly, retry next run
         if body:
             data[name] = body
+            save(path, data)
+            print(f"  {name} ok", flush=True)
         time.sleep(2)
-    save(path, data)
-    return 0
+    missing = [n for n in YAHOO if n not in data]
+    print(f"yahoo: have={len(YAHOO) - len(missing)} missing={missing}", flush=True)
+    return len(missing)
+
+def out_dir(source):
+    return ROOT / ("intl" if source == "yahoo" else source)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
@@ -187,3 +200,7 @@ if __name__ == "__main__":
     else:
         sys.exit("unknown source")
     Path("remaining.txt").write_text(str(left))
+    if left == 0:  # marker lets the workflow skip this source and stop once all are done
+        out_dir(a.source).mkdir(parents=True, exist_ok=True)
+        (out_dir(a.source) / "DONE").write_text(datetime.utcnow().isoformat(timespec="seconds") + "Z\n")
+        print(f"{a.source}: complete, wrote DONE marker", flush=True)
