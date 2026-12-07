@@ -4,7 +4,7 @@ Raw responses are stored unchanged (gzip JSON bundles, one per source per month)
 so parsing can be improved later without downloading again.
 Usage: python3 backfill.py SOURCE --hours 5
 """
-import argparse, gzip, json, os, sys, time, urllib.request, urllib.error
+import argparse, gzip, json, os, re, sys, time, urllib.request, urllib.error
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -55,6 +55,21 @@ def fetch(url, tries=6):
             time.sleep(wait)
             wait = min(wait * 2, 600)
     return None
+
+KEEP_CODE = re.compile(r"^(\d{4}|00\d{2,4}[A-Z]?)$")
+
+def slim(source, body):
+    """TPEx quotes include ~13k warrant rows per day; keep stocks and ETFs only."""
+    if source != "tpex_price":
+        return body
+    try:
+        d = json.loads(body)
+        for t in d.get("tables") or []:
+            if isinstance(t, dict) and t.get("data"):
+                t["data"] = [r for r in t["data"] if KEEP_CODE.match(str(r[0]).strip())]
+        return json.dumps(d, ensure_ascii=False, separators=(",", ":"))
+    except Exception:
+        return body
 
 def bundle_path(source, day):
     return ROOT / source / f"{day:%Y}" / f"{day:%Y-%m}.json.gz"
@@ -116,7 +131,7 @@ def run_daily(source, deadline, pause):
         if body is None:
             failed += 1
         else:
-            bundle[key] = body
+            bundle[key] = slim(source, body)
             fetched += 1
             if fetched % 20 == 0:
                 save(path, bundle)
