@@ -29,6 +29,7 @@ DAILY = {
     "tpex_price":  (TPEX + "afterTrading/dailyQuotes?date={D}&response=json", date(2007, 7, 2), None),
     "tpex_insti":  (TPEX + "insti/dailyTrade?type=Daily&sect=AL&date={D}&response=json", START, None),
     "tpex_margin": (TPEX + "margin/balance?date={D}&response=json", START, None),
+    "tpex_val":    (TPEX + "afterTrading/peQryDate?date={D}&response=json", date(2007, 7, 2), None),
     "tpex_sbl":    (TPEX + "margin/sbl?date={D}&response=json", date(2010, 1, 4), None),
 }
 YEARLY = {
@@ -110,7 +111,8 @@ def trading_days(deadline):
 
 def run_daily(source, deadline, pause):
     tpl, first, last = DAILY[source]
-    days = [d for d in trading_days(deadline) if d >= first and (last is None or d <= last) and d < TODAY]
+    days = [d for d in trading_days(deadline) if d >= first and (last is None or d <= last) and d < TODAY
+            and YEARS[0] <= d.year <= YEARS[1]]
     print(f"{source}: {len(days)} trading days in range", flush=True)
     done = fetched = failed = 0
     current_path, bundle = None, None
@@ -142,6 +144,24 @@ def run_daily(source, deadline, pause):
     remaining = len(days) - done - fetched
     print(f"{source}: already={done} fetched={fetched} failed={failed} remaining={remaining}", flush=True)
     return remaining
+
+YEARS = (0, 9999)
+
+def run_monthly_taiex_tr(deadline, pause):
+    """TAIEX total-return index (MFI94U), monthly pages 2004-02..2009-01 (MI_INDEX has it from 2009)."""
+    path = ROOT / "twse_mfi94u" / "monthly.json.gz"
+    data = load(path)
+    m = date(2004, 2, 1)
+    while m <= date(2009, 1, 1):
+        key = f"{m:%Y-%m}"
+        if key not in data and time.time() < deadline:
+            body = fetch(TWSE + f"TAIEX/MFI94U?date={m:%Y%m}01&response=json")
+            if body:
+                data[key] = body
+                save(path, data)
+            time.sleep(pause)
+        m = (m.replace(day=28) + timedelta(days=4)).replace(day=1)
+    return 60 - len(data) if len(data) < 60 else 0
 
 def run_yearly(source, deadline, pause):
     path = ROOT / source / "yearly.json.gz"
@@ -237,20 +257,24 @@ if __name__ == "__main__":
     ap.add_argument("source")
     ap.add_argument("--hours", type=float, default=5.0)
     ap.add_argument("--pause", type=float, default=3.0)
+    ap.add_argument("--years", default="0-9999", help="limit daily sources to a year range, e.g. 2007-2012")
     a = ap.parse_args()
     deadline = time.time() + a.hours * 3600
+    YEARS = tuple(int(x) for x in a.years.split("-"))
     if a.source in DAILY:
         left = run_daily(a.source, deadline, a.pause)
     elif a.source in YEARLY:
         left = run_yearly(a.source, deadline, a.pause)
     elif a.source.startswith("finmind_"):
         left = run_finmind(a.source, deadline, max(a.pause, 13))
+    elif a.source == "twse_mfi94u":
+        left = run_monthly_taiex_tr(deadline, a.pause)
     elif a.source == "yahoo":
         left = run_yahoo(deadline)
     else:
         sys.exit("unknown source")
     Path("remaining.txt").write_text(str(left))
-    if left == 0:  # marker lets the workflow skip this source and stop once all are done
+    if left == 0 and a.years == "0-9999":  # marker lets the workflow skip this source and stop once all are done
         out_dir(a.source).mkdir(parents=True, exist_ok=True)
         (out_dir(a.source) / "DONE").write_text(datetime.utcnow().isoformat(timespec="seconds") + "Z\n")
         print(f"{a.source}: complete, wrote DONE marker", flush=True)

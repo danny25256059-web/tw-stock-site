@@ -1,0 +1,35 @@
+name: Backfill extra (TPEx valuation, TAIEX total return)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/backfill-extra.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {source: twse_mfi94u, years: "0-9999"}
+          - {source: tpex_val, years: "2007-2010"}
+          - {source: tpex_val, years: "2011-2014"}
+          - {source: tpex_val, years: "2015-2018"}
+          - {source: tpex_val, years: "2019-2022"}
+          - {source: tpex_val, years: "2023-2026"}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 backfill/backfill.py ${{ matrix.source }} --years ${{ matrix.years }} --hours 5.2
+      - name: commit
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/raw/${{ matrix.source }}
+          git diff --cached --quiet && exit 0
+          git commit -m "backfill ${{ matrix.source }} ${{ matrix.years }} [skip ci]"
+          git stash -u -q || true
+          for i in 1 2 3 4 5 6 7 8; do git pull --rebase -q && git push -q && break; sleep $((RANDOM % 40 + 5)); done
