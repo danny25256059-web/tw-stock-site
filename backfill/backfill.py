@@ -4,7 +4,7 @@ Raw responses are stored unchanged (gzip JSON bundles, one per source per month)
 so parsing can be improved later without downloading again.
 Usage: python3 backfill.py SOURCE --hours 5
 """
-import argparse, gzip, json, os, re, sys, time, urllib.request, urllib.error
+import argparse, gzip, json, os, re, sys, time, urllib.parse, urllib.request, urllib.error
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -184,6 +184,54 @@ def run_yahoo(deadline):
 def out_dir(source):
     return ROOT / ("intl" if source == "yahoo" else source)
 
+FINMIND = "https://api.finmindtrade.com/api/v4/data?"
+
+def otc_codes_before(end_day="2014-12-31"):
+    codes = set()
+    for f in sorted((ROOT / "tpex_price").rglob("*.json.gz")):
+        if f.name[:7] > end_day[:7]:
+            continue
+        for raw in load(f).values():
+            try:
+                for t in json.loads(raw).get("tables") or []:
+                    for r in (t.get("data") or []) if isinstance(t, dict) else []:
+                        c = str(r[0]).strip()
+                        if re.match(r"^\d{4}$", c):
+                            codes.add(c)
+            except Exception:
+                pass
+    return sorted(codes)
+
+def run_finmind(source, deadline, pause):
+    """Fill gaps the exchanges no longer serve: OTC per-stock institutional flows before 2014-12,
+    and TAIEX futures institutional positions (TAIFEX only serves ~3 years)."""
+    out_dir = ROOT / source
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if source == "finmind_futures":
+        jobs = [("TX", dict(dataset="TaiwanFuturesInstitutionalInvestors", data_id="TX", start_date="2004-01-01"))]
+    else:
+        jobs = [(c, dict(dataset="TaiwanStockInstitutionalInvestorsBuySell", data_id=c,
+                         start_date="2007-07-01", end_date="2014-12-31")) for c in otc_codes_before()]
+    left = 0
+    for name, params in jobs:
+        path = out_dir / f"{name}.json.gz"
+        if path.exists():
+            continue
+        if time.time() > deadline:
+            left += 1
+            continue
+        body = fetch(FINMIND + urllib.parse.urlencode(params))
+        if body and '"status":200' in body.replace(" ", ""):
+            path.write_bytes(gzip.compress(body.encode()))
+        else:
+            print("  finmind failed", name, (body or "")[:200], flush=True)
+            left += 1
+            if body and ("limit" in body.lower() or "402" in body):
+                time.sleep(3700)
+        time.sleep(pause)
+    print(f"{source}: {len(jobs)} jobs, remaining {left}", flush=True)
+    return left
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("source")
@@ -195,6 +243,8 @@ if __name__ == "__main__":
         left = run_daily(a.source, deadline, a.pause)
     elif a.source in YEARLY:
         left = run_yearly(a.source, deadline, a.pause)
+    elif a.source.startswith("finmind_"):
+        left = run_finmind(a.source, deadline, max(a.pause, 13))
     elif a.source == "yahoo":
         left = run_yahoo(deadline)
     else:

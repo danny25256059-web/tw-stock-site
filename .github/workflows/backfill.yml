@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         source: [twse_price, twse_t86, twse_twt38u, twse_twt43u, twse_twt44u, twse_bfi82u, twse_margin, twse_sbl, twse_val,
-                 tpex_price, tpex_insti, tpex_margin, tpex_sbl, twse_exright, tpex_exright, yahoo]
+                 tpex_price, tpex_insti, tpex_margin, tpex_sbl, twse_exright, tpex_exright, yahoo, finmind_tpex_insti, finmind_futures]
     steps:
       - uses: actions/checkout@v4
       - run: git pull -q
