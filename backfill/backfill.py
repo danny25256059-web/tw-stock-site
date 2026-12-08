@@ -35,8 +35,8 @@ YEARLY = {
     "twse_exright": TWSE + "exRight/TWT49U?startDate={y}0101&endDate={y}1231&response=json",
     "tpex_exright": TPEX + "bulletin/exDailyQ?startDate={y}/01/01&endDate={y}/12/31&response=json",
 }
-YAHOO = {  # one request each, full daily history
-    "TAIEX": "^TWII", "OTC": "^TWOII", "SP500": "^GSPC", "NASDAQ": "^IXIC", "SOX": "^SOX",
+YAHOO = {  # one request each, full daily history (OTC index comes from TPEx official data, not Yahoo)
+    "TAIEX": "^TWII", "SP500": "^GSPC", "NASDAQ": "^IXIC", "SOX": "^SOX",
     "VIX": "^VIX", "US10Y": "^TNX", "US3M": "^IRX", "USDTWD": "TWD=X", "DXY": "DX-Y.NYB",
     "BTC": "BTC-USD", "GOLD": "GC=F", "OIL": "CL=F", "TSM_ADR": "TSM", "NIKKEI": "^N225", "KOSPI": "^KS11",
 }
