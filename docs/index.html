@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Chix神算</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mute:#6b7280;--line:#e5e7eb;--g:#15803d;--y:#b45309;--r:#b91c1c;--accent:#2563eb}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b22;--ink:#e7e9ee;--mute:#9aa1ad;--line:#2a2f3a;--accent:#60a5fa}}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
+main{max-width:980px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:4px 0 2px}h2{font-size:16px;margin:0 0 10px}.mute{color:var(--mute);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+.light{display:flex;align-items:center;gap:14px}.dot{width:48px;height:48px;border-radius:50%;flex:none}
+.green{background:var(--g)}.yellow{background:var(--y)}.red{background:var(--r)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.chip{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+.pos{color:var(--g)}.neg{color:var(--r)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--mute);font-weight:500;font-size:12px}td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}
+.scroll{overflow-x:auto}.tag{font-size:12px;border-radius:6px;padding:1px 6px;border:1px solid var(--line)}
+.tag.sell{color:var(--r);border-color:var(--r)}.tag.hold{color:var(--g);border-color:var(--g)}.tag.warn{color:var(--y);border-color:var(--y)}
+#login{max-width:360px;margin:12vh auto}input[type=password]{width:100%;font-size:16px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{margin-top:10px;width:100%;font-size:16px;padding:10px;border:0;border-radius:10px;background:var(--accent);color:#fff}
+.err{color:var(--r);font-size:13px;min-height:18px}
+</style>
+</head>
+<body>
+<div id="login" class="card">
+  <h1>Chix神算</h1>
+  <p class="mute">請輸入網頁密碼</p>
+  <input id="pw" type="password" autocomplete="current-password">
+  <label class="mute"><input id="remember" type="checkbox"> 在這台裝置記住</label>
+  <button id="go">開啟</button>
+  <div id="err" class="err"></div>
+</div>
+<main id="app" hidden></main>
+<script>
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function decrypt(pw){
+  const enc = await (await fetch("data.enc.json?t=" + Date.now())).json();
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name:"PBKDF2", salt:b64(enc.salt), iterations:enc.iter, hash:"SHA-256"},
+    base, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:b64(enc.iv)}, key, b64(enc.data));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+const fmt = (x, d=0) => x == null || isNaN(x) ? "—" : Number(x).toLocaleString("zh-TW", {maximumFractionDigits:d, minimumFractionDigits:d});
+const pct = x => x == null ? "—" : `<span class="${x>=0?'pos':'neg'}">${x>=0?'+':''}${fmt(x,1)}%</span>`;
+const COMP = {trend_long:"長期趨勢(200日)",trend_short:"短期趨勢",breadth:"市場廣度",foreign_flow:"外資買賣",sox:"費半(前一晚)",twd:"台幣匯率",vix:"VIX恐慌",us10y:"美債殖利率",btc_crash:"比特幣急跌"};
+function render(o){
+  const L = o.light, app = document.getElementById("app");
+  const chips = Object.entries(L.components).map(([k,v]) => `<span class="chip">${COMP[k]||k} ${v>0?'+':''}${v??'—'}</span>`).join("");
+  const advice = {green:"可正常操作，依清單分批進場。", yellow:"留意風險，新部位分批、嚴守停損。",
+                  red:"大跌風險高。歷史上紅燈後的反彈也是模型最好的進場期，請分批、守停損。"}[L.state];
+  const picks = o.picks.map(p => `<tr><td>${p.rank}</td><td>${p.code} ${p.name}</td><td>${fmt(p.close,2)}</td><td>${fmt(p.entry_max,2)}</td>
+     <td>${fmt(p.stop,2)}</td><td>${fmt(p.target,2)}</td><td>${pct(p.exp_return)}</td><td>${fmt(p.up_prob,0)}%</td><td>${p.weight?fmt(p.weight,0)+'%':'—'}</td></tr>`).join("");
+  const H = o.holdings || [];
+  const tot = H.reduce((a,h) => a + (h.value||0), 0), cost = H.reduce((a,h) => a + h.shares*h.avg_cost, 0);
+  const cls = s => s.startsWith("停損")?"sell":s.startsWith("相對轉弱")?"warn":s.startsWith("續抱")?"hold":"";
+  const hold = H.map(h => `<tr><td>${h.code}</td><td>${h.name}</td><td>${fmt(h.shares)}</td><td>${fmt(h.avg_cost,2)}</td><td>${fmt(h.close,2)}</td>
+     <td>${fmt(h.value)}</td><td>${pct(h.pl_pct)}</td><td><span class="tag ${cls(h.signal)}">${h.signal}</span></td><td style="text-align:left" class="mute">${h.reason}</td></tr>`).join("");
+  app.innerHTML = `
+  <h1>Chix神算</h1><div class="mute">資料日期 ${o.as_of}｜模型訓練至 ${o.model_trained_through}</div>
+  <section class="card"><h2>大盤燈號</h2>
+    <div class="light"><div class="dot ${L.state}"></div><div><div style="font-size:22px;font-weight:600">${L.label}（${L.score>0?'+':''}${L.score}）</div>
+    <div class="mute">站上季線股票比例 ${fmt(L.breadth,0)}%</div><div>${advice}</div></div></div><div class="chips">${chips}</div></section>
+  <section class="card"><h2>買進清單（波段 ${o.horizon_days} 天，前 20 名）</h2>
+    <div class="scroll"><table><tr><th>#</th><th>股票</th><th>收盤</th><th>買進上限</th><th>停損</th><th>目標</th><th>預估報酬</th><th>上漲機率</th><th>建議比例</th></tr>${picks}</table></div>
+    <p class="mute">${o.note} 建議比例只分配前 10 名，依把握度與波動度計算，單檔上限 25%。</p></section>
+  <section class="card"><h2>我的持股狀態</h2>
+    <div class="mute">市值 ${fmt(tot)}｜成本 ${fmt(cost)}｜損益 ${pct(cost?(tot/cost-1)*100:null)}</div>
+    <div class="scroll"><table><tr><th>代號</th><th>名稱</th><th>股數</th><th>均價</th><th>收盤</th><th>市值</th><th>損益</th><th>建議</th><th>原因</th></tr>${hold}</table></div></section>`;
+  app.hidden = false; document.getElementById("login").hidden = true;
+}
+async function open_(pw){
+  try { const o = await decrypt(pw); render(o);
+        if (document.getElementById("remember").checked) localStorage.setItem("pw", pw); }
+  catch(e){ document.getElementById("err").textContent = "密碼錯誤或資料尚未更新"; localStorage.removeItem("pw"); }
+}
+document.getElementById("go").onclick = () => open_(document.getElementById("pw").value);
+document.getElementById("pw").addEventListener("keydown", e => { if (e.key === "Enter") open_(e.target.value); });
+const saved = localStorage.getItem("pw"); if (saved) { document.getElementById("remember").checked = true; open_(saved); }
+</script>
+</body>
+</html>
