@@ -72,7 +72,11 @@ def slim(source, body):
     except Exception:
         return body
 
+RECENT = 0   # >0: daily mode — only the last RECENT trading days (incl. today), one small file per day
+
 def bundle_path(source, day):
+    if RECENT:
+        return ROOT / source / f"{day:%Y}" / f"{day.isoformat()}.json.gz"
     return ROOT / source / f"{day:%Y}" / f"{day:%Y-%m}.json.gz"
 
 def load(path):
@@ -113,6 +117,10 @@ def run_daily(source, deadline, pause):
     tpl, first, last = DAILY[source]
     days = [d for d in trading_days(deadline) if d >= first and (last is None or d <= last) and d < TODAY
             and YEARS[0] <= d.year <= YEARS[1]]
+    if RECENT:
+        days = [d for d in trading_days(deadline) if d >= first and (last is None or d <= last) and d <= TODAY][-RECENT:]
+        month_done = lambda d: d.isoformat() in load(ROOT / source / f"{d:%Y}" / f"{d:%Y-%m}.json.gz")
+        days = [d for d in days if not month_done(d)]
     print(f"{source}: {len(days)} trading days in range", flush=True)
     done = fetched = failed = 0
     current_path, bundle = None, None
@@ -130,6 +138,8 @@ def run_daily(source, deadline, pause):
             done += 1
             continue
         body = fetch(tpl.format(d=f"{day:%Y%m%d}", D=f"{day:%Y/%m/%d}"))
+        if body is not None and RECENT and not re.search(r'"data":\s*\[\s*\[', body):
+            body = None          # not published yet: leave the day missing so the next run retries
         if body is None:
             failed += 1
         else:
@@ -201,6 +211,36 @@ def run_yahoo(deadline):
     print(f"yahoo: have={len(YAHOO) - len(missing)} missing={missing}", flush=True)
     return len(missing)
 
+def run_yahoo_recent(deadline):
+    """Daily: last 3 months per symbol in a small separate file (keeps the full-history file unchanged)."""
+    path = ROOT / "intl" / "recent.json.gz"
+    data = {}
+    for name, sym in YAHOO.items():
+        if time.time() > deadline:
+            break
+        body = fetch("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.request.quote(sym)
+                     + "?range=3mo&interval=1d", tries=3)
+        if body:
+            data[name] = body
+        time.sleep(2)
+    if data:
+        save(path, data)
+    return 0 if len(data) == len(YAHOO) else len(YAHOO) - len(data)
+
+def run_tdcc():
+    """TDCC shareholding distribution (集保戶股權分散表): only the latest week is published, so keep each week."""
+    req = urllib.request.Request("https://opendata.tdcc.com.tw/getOD.ashx?id=1-5", headers=UA)
+    with urllib.request.urlopen(req, timeout=120) as r:
+        body = r.read()
+    text = body.decode("utf-8-sig", "replace")
+    first = text.splitlines()[1].split(",")[0].strip()          # data date, e.g. 20261204
+    path = ROOT / "tdcc" / f"{first[:4]}" / f"{first}.csv.gz"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(gzip.compress(body))
+        print("tdcc saved", first, flush=True)
+    return 0
+
 def out_dir(source):
     return ROOT / ("intl" if source == "yahoo" else source)
 
@@ -257,10 +297,12 @@ if __name__ == "__main__":
     ap.add_argument("source")
     ap.add_argument("--hours", type=float, default=5.0)
     ap.add_argument("--pause", type=float, default=3.0)
+    ap.add_argument("--recent", type=int, default=0, help="daily mode: last N trading days incl. today")
     ap.add_argument("--years", default="0-9999", help="limit daily sources to a year range, e.g. 2007-2012")
     a = ap.parse_args()
     deadline = time.time() + a.hours * 3600
     YEARS = tuple(int(x) for x in a.years.split("-"))
+    RECENT = a.recent
     if a.source in DAILY:
         left = run_daily(a.source, deadline, a.pause)
     elif a.source in YEARLY:
@@ -269,12 +311,16 @@ if __name__ == "__main__":
         left = run_finmind(a.source, deadline, max(a.pause, 13))
     elif a.source == "twse_mfi94u":
         left = run_monthly_taiex_tr(deadline, a.pause)
+    elif a.source == "tdcc":
+        left = run_tdcc()
+    elif a.source == "yahoo" and RECENT:
+        left = run_yahoo_recent(deadline)
     elif a.source == "yahoo":
         left = run_yahoo(deadline)
     else:
         sys.exit("unknown source")
     Path("remaining.txt").write_text(str(left))
-    if left == 0 and a.years == "0-9999":  # marker lets the workflow skip this source and stop once all are done
+    if left == 0 and a.years == "0-9999" and not RECENT:  # marker lets the workflow skip this source and stop once all are done
         out_dir(a.source).mkdir(parents=True, exist_ok=True)
         (out_dir(a.source) / "DONE").write_text(datetime.utcnow().isoformat(timespec="seconds") + "Z\n")
         print(f"{a.source}: complete, wrote DONE marker", flush=True)

@@ -1,0 +1,35 @@
+name: Daily market data
+on:
+  schedule:
+    - cron: "40 12 * * 1-5"    # 20:40 Taipei: prices, institutional flows
+    - cron: "15 13 * * 1-5"    # 21:15 Taipei: margin / SBL published later in the evening
+    - cron: "30 23 * * 0-4"    # 07:30 Taipei next morning: US close + anything missed
+  workflow_dispatch:
+concurrency:
+  group: daily-data
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch recent days
+        run: |
+          for s in twse_price twse_t86 twse_bfi82u twse_margin twse_sbl twse_val tpex_price tpex_insti tpex_margin tpex_sbl tpex_val; do
+            python3 backfill/backfill.py $s --recent 10 --hours 0.4 || true
+          done
+          python3 backfill/backfill.py yahoo --recent 1 --hours 0.2 || true
+          python3 backfill/backfill.py twse_exright --hours 0.1 || true
+          python3 backfill/backfill.py tpex_exright --hours 0.1 || true
+          python3 backfill/backfill.py tdcc || true
+      - name: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/raw
+          git diff --cached --quiet && exit 0
+          git commit -m "daily data $(date -u +%F) [skip ci]"
+          for i in 1 2 3 4 5; do git pull --rebase -q && git push -q && break; sleep 10; done
