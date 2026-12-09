@@ -57,7 +57,7 @@ function render(o){
      <td>${fmt(p.stop,2)}</td><td>${fmt(p.target,2)}</td><td>${pct(p.exp_return)}</td><td>${fmt(p.up_prob,0)}%</td><td>${p.weight?fmt(p.weight,0)+'%':'—'}</td></tr>`).join("");
   const H = o.holdings || [];
   const tot = H.reduce((a,h) => a + (h.value||0), 0), cost = H.reduce((a,h) => a + h.shares*h.avg_cost, 0);
-  const cls = s => s.startsWith("停損")?"sell":s.startsWith("相對轉弱")?"warn":s.startsWith("續抱")?"hold":"";
+  const cls = s => s.startsWith("停損")?"sell":s.startsWith("可換股")?"warn":s.startsWith("續抱")?"hold":"";
   const hold = H.map(h => `<tr><td>${h.code}</td><td>${h.name}</td><td>${fmt(h.shares)}</td><td>${fmt(h.avg_cost,2)}</td><td>${fmt(h.close,2)}</td>
      <td>${fmt(h.value)}</td><td>${pct(h.pl_pct)}</td><td><span class="tag ${cls(h.signal)}">${h.signal}</span></td><td style="text-align:left" class="mute">${h.reason}</td></tr>`).join("");
   app.innerHTML = `
@@ -67,7 +67,7 @@ function render(o){
     <div class="mute">站上季線股票比例 ${fmt(L.breadth,0)}%</div><div>${advice}</div></div></div><div class="chips">${chips}</div></section>
   <section class="card"><h2>買進清單（波段 ${o.horizon_days} 天，前 20 名）</h2>
     <div class="scroll"><table><tr><th>#</th><th>股票</th><th>收盤</th><th>買進上限</th><th>停損</th><th>目標</th><th>預估報酬</th><th>上漲機率</th><th>建議比例</th></tr>${picks}</table></div>
-    <p class="mute">${o.note} 建議比例只分配前 10 名，依把握度與波動度計算，單檔上限 25%。</p></section>
+    <p class="mute">${o.note} 建議比例只分配前 10 名，依把握度與波動度計算。</p><p><b>${o.rule||""}</b></p></section>
   <section class="card"><h2>我的持股狀態</h2>
     <div class="mute">市值 ${fmt(tot)}｜成本 ${fmt(cost)}｜損益 ${pct(cost?(tot/cost-1)*100:null)}</div>
     <div class="scroll"><table><tr><th>代號</th><th>名稱</th><th>股數</th><th>均價</th><th>收盤</th><th>市值</th><th>損益</th><th>建議</th><th>原因</th></tr>${hold}</table></div></section>`;
