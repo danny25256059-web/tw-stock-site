@@ -60,17 +60,25 @@ function render(o){
   const cls = s => s.startsWith("停損")?"sell":s.startsWith("可換股")?"warn":s.startsWith("續抱")?"hold":"";
   const hold = H.map(h => `<tr><td>${h.code}</td><td>${h.name}</td><td>${fmt(h.shares)}</td><td>${fmt(h.avg_cost,2)}</td><td>${fmt(h.close,2)}</td>
      <td>${fmt(h.value)}</td><td>${pct(h.pl_pct)}</td><td><span class="tag ${cls(h.signal)}">${h.signal}</span></td><td style="text-align:left" class="mute">${h.reason}</td></tr>`).join("");
+  const F = o.forward || {}, PA = F.paper;
+  const cell = m => m ? `${pct(m.avg)}<br><span class="mute">0050 ${pct(m.bench)}｜${m.win}/${m.n}</span>` : '—';
+  const fwRows = (F.batches||[]).slice().reverse().map(b => `<tr><td>${b.signal}</td><td>${b.entry_date||'待開盤'}</td>
+     ${["1","3","5","10","20"].map(k => `<td>${cell((b.milestones||{})[k])}</td>`).join("")}</tr>`).join("");
+  const fwSec = (PA || fwRows) ? `<section class="card"><h2>實測紀錄（隔天開盤價買進，已扣成本）</h2>
+    ${PA ? `<div>模擬帳戶（${PA.start} 起，照換股規則）：<b>${pct(PA.total)}</b>｜同期 0050 ${pct(PA.bench)}｜交易 ${PA.trades} 筆</div>` : ''}
+    <div class="scroll"><table><tr><th>訊號日</th><th>買進日</th><th>第1天</th><th>第3天</th><th>第5天</th><th>第10天</th><th>第20天</th></tr>${fwRows}</table></div>
+    <p class="mute">每格：前 10 名平均報酬；下方是 0050 同期報酬與賺錢檔數。</p></section>` : '';
   app.innerHTML = `
   <h1>Chix神算</h1><div class="mute">資料日期 ${o.as_of}｜模型訓練至 ${o.model_trained_through}</div>
   <section class="card"><h2>大盤燈號</h2>
     <div class="light"><div class="dot ${L.state}"></div><div><div style="font-size:22px;font-weight:600">${L.label}（${L.score>0?'+':''}${L.score}）</div>
     <div class="mute">站上季線股票比例 ${fmt(L.breadth,0)}%</div><div>${advice}</div></div></div><div class="chips">${chips}</div></section>
   <section class="card"><h2>買進清單（波段 ${o.horizon_days} 天，前 20 名）</h2>
-    <div class="scroll"><table><tr><th>#</th><th>股票</th><th>收盤</th><th>買進上限</th><th>停損</th><th>目標</th><th>預估報酬</th><th>上漲機率</th><th>建議比例</th></tr>${picks}</table></div>
+    <div class="scroll"><table><tr><th>#</th><th>股票</th><th>收盤</th><th>買進上限<br><span class="mute">(開盤沒漲停就買)</span></th><th>停損</th><th>目標</th><th>預估報酬</th><th>上漲機率</th><th>建議比例</th></tr>${picks}</table></div>
     <p class="mute">${o.note} 建議比例只分配前 10 名，依把握度與波動度計算。</p><p><b>${o.rule||""}</b></p></section>
   <section class="card"><h2>我的持股狀態</h2>
     <div class="mute">市值 ${fmt(tot)}｜成本 ${fmt(cost)}｜損益 ${pct(cost?(tot/cost-1)*100:null)}</div>
-    <div class="scroll"><table><tr><th>代號</th><th>名稱</th><th>股數</th><th>均價</th><th>收盤</th><th>市值</th><th>損益</th><th>建議</th><th>原因</th></tr>${hold}</table></div></section>`;
+    <div class="scroll"><table><tr><th>代號</th><th>名稱</th><th>股數</th><th>均價</th><th>收盤</th><th>市值</th><th>損益</th><th>建議</th><th>原因</th></tr>${hold}</table></div></section>${fwSec}`;
   app.hidden = false; document.getElementById("login").hidden = true;
 }
 async function open_(pw){
