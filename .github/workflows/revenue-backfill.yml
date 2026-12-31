@@ -1,0 +1,24 @@
+name: Backfill monthly revenue (one-time)
+on:
+  push:
+    branches: [claude/project-thread-rne7j6]
+    paths: [backfill/revenue.py, .github/workflows/revenue-backfill.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 1, sparse-checkout: "backfill\ndata/raw/mops_revenue"}
+      - run: python3 backfill/revenue.py 2005
+      - if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --sparse data/raw/mops_revenue
+          git diff --cached --quiet && exit 0
+          git commit -qm "backfill mops_revenue [skip ci]"
+          for i in 1 2 3 4 5; do git pull --rebase -q && git push -q && break; sleep 10; done
